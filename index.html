@@ -1,0 +1,441 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
+  <title>Inbound Material Scanner</title>
+  <meta name="theme-color" content="#00377b">
+  <link rel="manifest" href="manifest.json">
+  <style>
+    body { font-family: Arial, Helvetica, sans-serif; margin: 0; background: #f4f7fb; color: #111; }
+    header { background: #00377b; color: #fff; padding: 16px; text-align: center; }
+    .wrap { max-width: 800px; margin: 16px auto; padding: 12px; }
+    .card { background: #fff; padding: 16px; border-radius: 8px; margin-bottom: 20px; box-shadow: 0 2px 4px rgba(0,0,0,0.1); }
+    
+    /* Optimized for Tablet Touch Targets */
+    button { margin: 6px 4px; padding: 14px 20px; border-radius: 8px; border: 0; cursor: pointer; font-size: 1rem; font-weight: bold; background: #00377b; color: white; }
+    button.ghost { background: #e2e8f0; color: #333; }
+    button.danger { background: #dc2626; color: #fff; }
+    .hidden { display: none !important; }
+    
+    table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 0.9rem; }
+    th, td { border-bottom: 1px solid #ddd; padding: 10px 6px; text-align: left; }
+    #status { margin-top: 12px; font-weight: bold; color: #00377b; text-align: center; }
+    
+    .controls { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; margin-top: 10px; }
+    .field { display: flex; flex-direction: column; align-items: center; width: 100%; margin-bottom: 15px; border-bottom: 1px solid #eee; padding-bottom: 15px;}
+    input[type="date"] { padding: 10px; border-radius: 6px; border: 1px solid #ccc; font-size: 1rem; margin-bottom: 8px; width: 80%; max-width: 300px;}
+    
+    /* Camera UI */
+    .camera-wrap { position: relative; width: 100%; max-width: 500px; margin: 0 auto 16px auto; }
+    .camera-square { width: 100%; padding-top: 100%; position: relative; overflow: hidden; border-radius: 8px; background: #000; }
+    .camera-square video { position: absolute; top: 50%; left: 50%; transform: translate(-50%,-50%); width: auto; height: 100%; min-width: 100%; min-height: 100%; object-fit: cover; }
+    .finder { position: absolute; top: 50%; left: 50%; width: 70%; height: 70%; transform: translate(-50%,-50%); box-sizing: border-box; pointer-events: none; border: 2px solid rgba(255,255,255,0.85); border-radius: 6px; box-shadow: 0 0 0 9999px rgba(0,0,0,0.4) inset; }
+    .finder::before, .finder::after, .finder span::before, .finder span::after { content: ""; position: absolute; background: #00e676; border-radius: 2px; }
+    .finder::before { top: -2px; left: -2px; width: 28px; height: 4px; }
+    .finder::after { bottom: -2px; right: -2px; width: 28px; height: 4px; }
+    .finder span::before { top: -2px; right: -2px; width: 4px; height: 28px; }
+    .finder span::after { bottom: -2px; left: -2px; width: 4px; height: 28px; }
+  </style>
+</head>
+<body>
+  <header><h2>Delivery QR Scanner</h2></header>
+
+  <div class="wrap">
+    <section class="card" id="scannerCard">
+      <div id="status" role="status">Ready — Select a camera option below.</div>
+      <br>
+
+      <div class="camera-wrap hidden" id="cameraWrap">
+        <div class="camera-square" id="cameraSquare">
+          <video id="video" playsinline autoplay muted class="hidden"></video>
+          <div class="finder"><span></span></div>
+        </div>
+      </div>
+
+      <canvas id="preview" class="hidden"></canvas>
+
+      <div class="controls">
+        <button id="openInApp">Open Scanner</button>
+        <button id="capture" class="hidden">Scan Code</button>
+        <button id="closeInApp" class="ghost hidden">Close Scanner</button>
+      </div>
+      
+      <div class="controls" style="margin-top: 15px; padding-top: 15px; border-top: 1px solid #eee;">
+        <button id="openNative" class="ghost">Use Device Camera</button>
+      </div>
+
+      <input id="cameraInput" type="file" accept="image/*" capture="environment" class="hidden">
+    </section>
+
+    <section class="card" id="logsCard">
+      <h3 style="text-align: center;">Stored Logs (<span id="count">0</span>)</h3>
+
+      <div style="overflow-x: auto;">
+        <table id="logTable">
+          <thead>
+            <tr>
+              <th>Time</th>
+              <th>Material</th>
+              <th>Truck</th>
+              <th>Tonnage</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+
+      <div style="margin-top:20px" class="controls">
+        <div class="field">
+          <label>Export Single Date</label>
+          <input id="exportDate" type="date">
+          <button id="downloadDate" class="ghost">Download CSV</button>
+        </div>
+
+        <div class="field">
+          <label>Export All Data</label>
+          <button id="saveAll" class="ghost">Download All Logs</button>
+        </div>
+
+        <div class="field" style="border: none;">
+          <button id="clearAll" class="danger">Clear All Logs</button>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <script src="libs/jsqr.min.js"></script>
+  <script src="libs/zxing.min.js"></script>
+
+  <script>
+  (function(){
+    // -------------------------
+    // Utility & IndexedDB
+    // -------------------------
+    
+    // FIX: Generate Unique ID to prevent crash
+    function uid() {
+      return Date.now().toString(36) + Math.random().toString(36).substring(2);
+    }
+
+    const DB_NAME = 'delivery-scanner-db';
+    const DB_STORE = 'logs';
+    
+    function openDb(){
+      return new Promise((res, rej) => {
+        const r = indexedDB.open(DB_NAME, 1);
+        r.onupgradeneeded = e => {
+          const db = e.target.result;
+          if(!db.objectStoreNames.contains(DB_STORE)){
+            db.createObjectStore(DB_STORE, { keyPath: 'id' });
+          }
+        };
+        r.onsuccess = e => res(e.target.result);
+        r.onerror = e => rej(e.target.error);
+      });
+    }
+    
+    async function idbPut(entry){
+      const db = await openDb();
+      return new Promise((res, rej) => {
+        const tx = db.transaction(DB_STORE, 'readwrite');
+        tx.objectStore(DB_STORE).put(entry);
+        tx.oncomplete = ()=> res();
+        tx.onerror = e => rej(e.target.error);
+      });
+    }
+    
+    async function idbGetAll(){
+      const db = await openDb();
+      return new Promise((res, rej) => {
+        const tx = db.transaction(DB_STORE, 'readonly');
+        const req = tx.objectStore(DB_STORE).getAll();
+        req.onsuccess = ()=> res(req.result || []);
+        req.onerror = e => rej(e.target.error);
+      });
+    }
+    
+    async function idbDelete(id){
+      const db = await openDb();
+      return new Promise((res, rej) => {
+        const tx = db.transaction(DB_STORE, 'readwrite');
+        tx.objectStore(DB_STORE).delete(id);
+        tx.oncomplete = ()=> res();
+        tx.onerror = e => rej(e.target.error);
+      });
+    }
+
+    // -------------------------
+    // Config & Elements
+    // -------------------------
+    const MAX_PIXELS = 2500000;
+    const video = document.getElementById('video');
+    const preview = document.getElementById('preview');
+    const status = document.getElementById('status');
+    const openInApp = document.getElementById('openInApp');
+    const closeInApp = document.getElementById('closeInApp');
+    const captureBtn = document.getElementById('capture');
+    const openNative = document.getElementById('openNative');
+    const cameraInput = document.getElementById('cameraInput');
+    const logTableBody = document.querySelector('#logTable tbody');
+    const countSpan = document.getElementById('count');
+    const downloadDateBtn = document.getElementById('downloadDate');
+    const exportDateInput = document.getElementById('exportDate');
+    const saveAllBtn = document.getElementById('saveAll');
+    const cameraWrap = document.getElementById('cameraWrap');
+    const clearAllBtn = document.getElementById('clearAll');
+
+    // Service worker registration for Offline Mode (PWA)
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('sw.js').then(r=>{
+        console.log('Offline service worker active');
+      }).catch(err=>{
+        console.warn('Service worker failed', err);
+      });
+    }
+
+    function setStatus(txt){ status.textContent = txt; }
+
+    // -------------------------
+    // Logging UI
+    // -------------------------
+    async function renderLogs(){
+      const logs = await idbGetAll();
+      logTableBody.innerHTML = '';
+      logs.sort((a,b)=> (b.t > a.t ? 1 : -1));
+      
+      logs.forEach(l=>{
+        const tr = document.createElement('tr');
+        
+        // Format time for cleaner tablet display
+        const dateObj = new Date(l.t);
+        const timeStr = dateObj.toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'});
+        
+        tr.innerHTML = `
+          <td>${timeStr}</td>
+          <td>${l.material || ''}</td>
+          <td>${l.truck || ''}</td>
+          <td>${l.tonnage || ''}</td>
+        `;
+        
+        const tdAction = document.createElement('td');
+        const del = document.createElement('button'); 
+        del.textContent = 'X'; 
+        del.className = 'danger';
+        del.style.padding = '8px 12px';
+        del.onclick = async ()=> { await idbDelete(l.id); await renderLogs(); };
+        
+        tdAction.appendChild(del);
+        tr.appendChild(tdAction);
+        logTableBody.appendChild(tr);
+      });
+      countSpan.textContent = logs.length;
+    }
+
+    // -------------------------
+    // Parsing & DB Entry
+    // -------------------------
+    function parseDecoded(text){
+      const s = (text||'').trim();
+      try {
+        const obj = JSON.parse(s);
+        return {
+          time: obj.timestamp || new Date().toISOString(),
+          material: obj.materialType || obj.material || '',
+          truck: obj.truckId || obj.truck || '',
+          tonnage: obj.netWeight || obj.tonnage || '',
+          raw: s
+        };
+      } catch(e){} // Fallback if not JSON
+      
+      const parts = s.split(/[\n\r|;,]+/).map(p=>p.trim()).filter(Boolean);
+      if(parts.length >= 4) return { time: parts[0], material: parts[1], truck: parts[2], tonnage: parts[3], raw: s };
+      if(parts.length === 3) return { time: new Date().toISOString(), material: parts[0], truck: parts[1], tonnage: parts[2], raw: s };
+      
+      return { time: new Date().toISOString(), material:'', truck:'', tonnage:'', raw: s };
+    }
+
+    async function handleDecodedText(decodedText){
+      const parsed = parseDecoded(decodedText);
+      const entry = {
+        id: uid(),
+        t: parsed.time,
+        material: parsed.material,
+        truck: parsed.truck,
+        tonnage: parsed.tonnage,
+        raw: parsed.raw
+      };
+      await idbPut(entry);
+      await renderLogs();
+      setStatus(`Success: Logged ${parsed.truck || 'Vehicle'} - ${parsed.tonnage || 'Data'}`);
+    }
+
+    // -------------------------
+    // Decoding Logic
+    // -------------------------
+    async function decodeCanvasOrBlob(source){
+      let canvas;
+      if(source instanceof HTMLCanvasElement) canvas = source;
+      else {
+        const img = new Image();
+        canvas = await new Promise((res, rej)=>{
+          img.onload = ()=> {
+            const c = document.createElement('canvas');
+            c.width = img.width; c.height = img.height;
+            c.getContext('2d').drawImage(img,0,0);
+            URL.revokeObjectURL(img.src); res(c);
+          };
+          img.onerror = rej;
+          img.src = URL.createObjectURL(source);
+        });
+      }
+
+      // Try jsQR
+      try {
+        if(window.jsQR){
+          const ctx = canvas.getContext('2d');
+          const imgData = ctx.getImageData(0,0,canvas.width,canvas.height);
+          const res = jsQR(imgData.data, imgData.width, imgData.height);
+          if(res && res.data) return res.data;
+        }
+      } catch(e){}
+
+      // Try ZXing
+      try {
+        const ReaderClass = window.ZXing?.BrowserQRCodeReader || window.BrowserMultiFormatReader;
+        if(ReaderClass){
+          const reader = new ReaderClass();
+          const blob = await new Promise(r=> canvas.toBlob(r,'image/png'));
+          const url = URL.createObjectURL(blob);
+          const result = await reader.decodeFromImageUrl(url);
+          URL.revokeObjectURL(url);
+          if(result && result.text) return result.text;
+        }
+      } catch(e){}
+
+      return null;
+    }
+
+    // -------------------------
+    // Camera Handlers
+    // -------------------------
+    function sleep(ms){ return new Promise(r=>setTimeout(r,ms)); }
+    
+    async function waitForVideoReady(v){
+      const start = Date.now();
+      while ((v.readyState < 2) && (Date.now() - start) < 3000) await sleep(100);
+    }
+
+    openInApp.addEventListener('click', async ()=>{
+      try {
+        const constraints = { video: { facingMode: { ideal:'environment' } }, audio:false };
+        video.srcObject = await navigator.mediaDevices.getUserMedia(constraints);
+        await waitForVideoReady(video);
+        
+        cameraWrap.classList.remove('hidden');
+        video.classList.remove('hidden');
+        closeInApp.classList.remove('hidden');
+        captureBtn.classList.remove('hidden');
+        openInApp.classList.add('hidden');
+        setStatus('Align QR and press Scan Code');
+      } catch(e){
+        setStatus('Camera unavailable. Use Device Camera.');
+      }
+    });
+
+    closeInApp.addEventListener('click', ()=>{
+      if(video.srcObject) video.srcObject.getTracks().forEach(t=>t.stop());
+      video.srcObject = null;
+      cameraWrap.classList.add('hidden');
+      video.classList.add('hidden');
+      closeInApp.classList.add('hidden');
+      captureBtn.classList.add('hidden');
+      openInApp.classList.remove('hidden');
+      setStatus('Camera closed');
+    });
+
+    captureBtn.addEventListener('click', async ()=>{
+      if(!video.srcObject) return;
+      
+      const side = Math.min(video.videoWidth, video.videoHeight);
+      const sx = (video.videoWidth - side) / 2;
+      const sy = (video.videoHeight - side) / 2;
+      
+      preview.width = side; preview.height = side;
+      const ctx = preview.getContext('2d');
+      ctx.drawImage(video, sx, sy, side, side, 0, 0, side, side);
+      
+      setStatus('Processing...');
+      const blob = await new Promise(r=> preview.toBlob(r,'image/jpeg', 0.9));
+      
+      const text = await decodeCanvasOrBlob(blob);
+      if(text) await handleDecodedText(text);
+      else setStatus('No QR found. Try again.');
+    });
+
+    openNative.addEventListener('click', ()=> cameraInput.click());
+    
+    cameraInput.addEventListener('change', async ev=>{
+      const f = ev.target.files && ev.target.files[0]; if(!f) return;
+      setStatus('Scanning image...');
+      const text = await decodeCanvasOrBlob(f);
+      if(text) await handleDecodedText(text);
+      else setStatus('No QR found in image.');
+      cameraInput.value = '';
+    });
+
+    // -------------------------
+    // Exports (Android Safe)
+    // -------------------------
+    function logsToCSV(rows){
+      const header = ['timestamp','material','truck','tonnage','raw'];
+      const lines = [header.join(',')];
+      rows.forEach(r=>{
+        const safe = v => '"' + String(v||'').replace(/"/g,'""') + '"';
+        lines.push([safe(r.t), safe(r.material), safe(r.truck), safe(r.tonnage), safe(r.raw)].join(','));
+      });
+      return lines.join('\n');
+    }
+
+    function downloadBlob(filename, blob){
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = filename;
+      document.body.appendChild(a); a.click();
+      a.remove(); URL.revokeObjectURL(url);
+    }
+
+    downloadDateBtn.addEventListener('click', async ()=>{
+      const date = exportDateInput.value;
+      if(!date) return setStatus('Choose a date first');
+      const logs = (await idbGetAll()).filter(l => l.t.slice(0,10) === date);
+      if(!logs.length) return setStatus('No logs for ' + date);
+      
+      downloadBlob(`delivery-logs-${date}.csv`, new Blob([logsToCSV(logs)], {type:'text/csv'}));
+      setStatus('Downloaded CSV to device');
+    });
+
+    saveAllBtn.addEventListener('click', async ()=>{
+      const logs = await idbGetAll();
+      if(!logs.length) return setStatus('No logs to save');
+      
+      downloadBlob('delivery-logs-all.csv', new Blob([logsToCSV(logs)], {type:'text/csv'}));
+      setStatus('Downloaded All Logs to device');
+    });
+    
+    clearAllBtn.addEventListener('click', async ()=>{
+      if(confirm('Are you sure you want to permanently delete all logs?')){
+        const db = await openDb();
+        const tx = db.transaction(DB_STORE, 'readwrite');
+        tx.objectStore(DB_STORE).clear();
+        await renderLogs();
+        setStatus('All logs cleared');
+      }
+    });
+
+    renderLogs();
+  })();
+  </script>
+</body>
+</html>

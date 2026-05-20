@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
+  <title>Offline - Scanner</title>
+  <meta name="theme-color" content="#00377b">
+  <style>
+    body { font-family: Arial, Helvetica, sans-serif; display: flex; align-items: center; justify-content: center; height: 100vh; margin: 0; background: #f4f7fb; color: #111; }
+    .box { max-width: 90%; width: 400px; padding: 32px 24px; background: #fff; border-radius: 8px; box-shadow: 0 4px 12px rgba(0,0,0,0.1); text-align: center; }
+    h2 { margin: 0 0 12px; font-size: 24px; color: #00377b; }
+    p { margin: 8px 0 24px; color: #444; font-size: 1.1rem; line-height: 1.4; }
+    button { display: inline-block; padding: 16px 24px; background: #00377b; color: #fff; border-radius: 8px; border: none; font-size: 1.1rem; font-weight: bold; cursor: pointer; width: 100%; }
+    .status { margin-top: 16px; font-size: 0.9rem; color: #666; }
+  </style>
+</head>
+<body>
+  <div class="box">
+    <h2>App Not Cached</h2>
+    <p>You are currently offline and the scanner hasn't been fully loaded yet. Please connect to the internet one time to cache the app for workface use.</p>
+    
+    <button onclick="window.location.href='./'">Try Reloading</button>
+    <div class="status" id="statusText">Waiting for connection...</div>
+  </div>
+
+  <script>
+    // Automatically reload the app the second the tablet catches a signal
+    window.addEventListener('online', () => {
+      const statusElement = document.getElementById('statusText');
+      statusElement.innerText = 'Connection restored! Loading scanner...';
+      statusElement.style.color = '#00e676';
+      statusElement.style.fontWeight = 'bold';
+      
+      setTimeout(() => {
+        window.location.href = './';
+      }, 800);
+    });
+  </script>
+</body>
+</html>
+
+
+Get Outlook for Android
+  	
+ 	Tristan Naicker
+	Intern (Post Grad)
+
+Stefanutti Stocks Coastal
+
+
+E: 	Tristan.Naicker@stefstocks.com
+ 	 
+T: 	+27 31 835 3300
+
+ 	 
+M: 	+27 81 572 3236
+	 	 
+
+
+	Email Disclaimer
+
+www.stefanuttistocks.com
+
+ 	 
+
+ 
+	 
+
+
+
+	
+
